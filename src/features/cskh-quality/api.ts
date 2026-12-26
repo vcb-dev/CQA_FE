@@ -2105,8 +2105,11 @@ export type AssistantChatResponse = {
   scope?: string;
 };
 
+export type AssistantChatMode = "inbox_copilot" | "knowledge_lookup";
+
 export async function chatInternalAssistant(payload: {
   message: string;
+  mode?: AssistantChatMode;
   history?: AssistantChatHistoryItem[];
   conversationContext?: {
     conversationId?: string;
