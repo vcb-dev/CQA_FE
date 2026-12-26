@@ -1,4 +1,5 @@
 import { apiClient } from "@/lib/axios";
+import type { TeamViewScope } from "@/features/teams/api";
 
 export type DashboardPlatform = "messenger" | "instagram" | "tiktok" | "other";
 
@@ -87,6 +88,7 @@ export interface DashboardTrend {
   compareFrom: string;
   compareTo: string;
   passScore: number;
+  revenueScope: TeamViewScope;
   series: DashboardTrendSeriesRow[];
   pages: DashboardTrendPage[];
   intents: DashboardTrendIntent[];

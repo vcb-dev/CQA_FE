@@ -57,6 +57,7 @@ export function TrendChart({
   metric,
   onMetric,
   state,
+  restricted,
   onRetry,
   dimmed,
   summary,
@@ -67,6 +68,7 @@ export function TrendChart({
   metric: ChartMetric;
   onMetric: (m: ChartMetric) => void;
   state: TrendState;
+  restricted: boolean;
   onRetry: () => void;
   dimmed: boolean;
   summary: ReactNode;
@@ -138,6 +140,17 @@ export function TrendChart({
         <div className="px-[18px] pb-5 pt-4">
           <Skeleton className="h-[240px] rounded-[10px]" />
         </div>
+      </DashCard>
+    );
+  }
+
+  if (state === "noChannels" && restricted) {
+    return (
+      <DashCard labelledBy="trendTitle">
+        {header}
+        <EmptyBlock className="min-h-[300px]" icon={<PlugsConnected weight="duotone" />} title="Chưa có kênh để theo dõi">
+          Bạn chưa được giao kênh nào. Liên hệ quản lý để được xếp vào team hoặc phân kênh.
+        </EmptyBlock>
       </DashCard>
     );
   }

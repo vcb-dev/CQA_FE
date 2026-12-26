@@ -12,6 +12,7 @@ import {
   Settings2,
   ShieldCheck,
   Trash2,
+  Users,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -47,6 +48,8 @@ const REQUIRES: Partial<Record<PermissionKey, PermissionKey[]>> = {
   'quality.run': ['quality.view'],
   'product.sync': ['product.view'],
   'channel.manage': ['channel.view'],
+  'revenue.all': ['revenue.view'],
+  'team.manage': ['employee.view'],
   'account.manage': ['account.view'],
   'account.delete': ['account.view', 'account.manage'],
 }
@@ -457,6 +460,7 @@ function PermissionMatrix({
               {roles.map((role) => {
                 const meta = roleMeta.get(role)!
                 const allChannels = draft[role].has('channel.all')
+                const teamChannels = !allChannels && draft[role].has('channel.team')
                 return (
                   <th key={role} className="px-2 py-2.5 text-center align-top">
                     <div className="flex flex-col items-center gap-1">
@@ -467,11 +471,16 @@ function PermissionMatrix({
                       <span
                         className={cn(
                           'inline-flex items-center gap-1 rounded px-1.5 text-[10px] font-medium',
-                          allChannels ? 'bg-slate-100 text-slate-500' : 'bg-amber-50 text-amber-700',
+                          allChannels
+                            ? 'bg-slate-100 text-slate-500'
+                            : teamChannels
+                              ? 'bg-sky-50 text-sky-700'
+                              : 'bg-amber-50 text-amber-700',
                         )}
                       >
                         {allChannels && <Globe className="h-2.5 w-2.5" />}
-                        {allChannels ? 'Mọi kênh' : 'Theo phân kênh'}
+                        {teamChannels && <Users className="h-2.5 w-2.5" />}
+                        {allChannels ? 'Mọi kênh' : teamChannels ? 'Kênh của team' : 'Theo phân kênh'}
                       </span>
                       {meta.locked ? (
                         <span className="text-[10px] text-slate-400">Cố định</span>

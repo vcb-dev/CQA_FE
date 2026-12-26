@@ -1,7 +1,19 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Globe, Loader2, Lock, Pencil, Search, UserPlus } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  Check,
+  Globe,
+  Loader2,
+  Lock,
+  Pencil,
+  Search,
+  UserPlus,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
+import { Pagination } from '@/components/Pagination'
+import { useDebounce } from '@/hooks/useDebounce'
 import { getApiErrorMessage } from '@/lib/axios'
 import { cn } from '@/lib/utils'
 import {
@@ -16,6 +28,9 @@ import {
   pageBucket,
   type PlatformKey,
 } from '@/features/cskh-quality/cskhPlatform'
+import { Skeleton } from '@/features/dashboard/DashboardParts'
+import { MemberAvatar } from '@/features/teams/MemberAvatar'
+import { TEAMS_QUERY_KEY, memberName } from '@/features/teams/api'
 import {
   ACCOUNTS_QUERY_KEY,
   CURRENT_USER_QUERY_KEY,
@@ -37,6 +52,8 @@ import {
   useEmployeeTypes,
   type Account,
   type AccountInput,
+  type AccountQuery,
+  type AccountState,
   type CurrentUserProfile,
   type EmployeeType,
   type UserRole,
@@ -54,7 +71,7 @@ const ROLE_BADGE: Record<UserRole, string> = {
 const ROLE_SCOPE: Record<UserRole, string> = {
   admin: 'Toàn quyền hệ thống, không giới hạn được',
   manager: 'Mặc định: cấp tài khoản, phân kênh, quản lý kết nối kênh',
-  leader: 'Mặc định: phân kênh cho nhân viên, làm việc trên mọi kênh',
+  leader: 'Mặc định: làm việc trên mọi kênh của team mình, phân kênh cho người trong team',
   staff: 'Mặc định: chat, gắn nhãn, tạo đơn trên kênh được giao',
   user: 'Mặc định: chỉ xem hội thoại trên kênh được giao',
 }
@@ -67,7 +84,10 @@ const PLATFORM_TONE: Record<PlatformKey, string> = {
   youtube: 'bg-red-50 text-red-600',
 }
 
-type RoleFilter = 'all' | 'unassigned' | UserRole
+type AccountView = 'all' | AccountState | UserRole
+
+const NOT_SET = '-'
+const NO_FILTERS = { teamId: '', employeeType: '', view: 'all' as AccountView }
 
 function usePagesLite() {
   return useQuery({
@@ -77,18 +97,11 @@ function usePagesLite() {
   })
 }
 
-function initials(name?: string | null, email?: string) {
-  const source = name?.trim() || email || '?'
-  const parts = source.split(/\s+/).filter(Boolean)
-  const letters = parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : source.slice(0, 2)
-  return letters.toUpperCase()
-}
-
 function RoleBadge({ role }: { role: UserRole }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+        'inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
         ROLE_BADGE[role],
       )}
     >
@@ -392,6 +405,7 @@ function ChannelAssignDialog({
   const [selected, setSelected] = useState(() => new Set(account.assignedPageIds))
   const [search, setSearch] = useState('')
   const [platform, setPlatform] = useState<'all' | PlatformKey>('all')
+  const [picked, setPicked] = useState<Set<string> | null>(null)
 
   const knownIds = useMemo(() => new Set(pages.map((p) => p.pageId)), [pages])
   const platforms = useMemo(() => groupPagesByPlatform(pages).map((g) => g.key), [pages])
@@ -399,10 +413,11 @@ function ChannelAssignDialog({
     const query = search.trim().toLowerCase()
     return pages.filter(
       (p) =>
+        (!picked || picked.has(p.pageId)) &&
         (platform === 'all' || pageBucket(p.platform) === platform) &&
         (!query || (p.pageName ?? '').toLowerCase().includes(query) || p.pageId.includes(query)),
     )
-  }, [pages, platform, search])
+  }, [pages, picked, platform, search])
   const groups = useMemo(() => groupPagesByPlatform(visible), [visible])
   const selectedKnown = useMemo(
     () => [...selected].filter((id) => knownIds.has(id)),
@@ -437,6 +452,7 @@ function ChannelAssignDialog({
       subtitle={
         <>
           {account.fullName || account.email} · <RoleBadge role={account.role} />
+          {account.team && <> · {account.team.name}</>}
         </>
       }
       onClose={onClose}
@@ -463,44 +479,57 @@ function ChannelAssignDialog({
     >
       <div className="flex flex-col gap-3">
         <p className="text-[12px] leading-relaxed text-slate-500">
-          Nhân viên chỉ thấy danh sách page, hội thoại, bình luận và nhận thông báo realtime của các
-          kênh được chọn. Thay đổi có hiệu lực trong vòng 30 giây.
+          {account.channelScope === 'team'
+            ? 'Người này tự động thấy mọi kênh đang giao cho thành viên trong team. Ở đây chỉ cần chọn những kênh người này trực tiếp phụ trách.'
+            : 'Nhân viên chỉ thấy danh sách page, hội thoại, bình luận và nhận thông báo realtime của các kênh được chọn.'}{' '}
+          Thay đổi có hiệu lực trong vòng 30 giây.
         </p>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            className={cn(INPUT_CLASS, 'pl-9')}
+        <div className="sticky -top-4 z-10 -mx-5 flex flex-col gap-2.5 border-b border-slate-100 bg-white px-5 pb-3 pt-1">
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm theo tên kênh hoặc ID"
+            onChange={setSearch}
+            label="Tìm theo tên kênh hoặc ID"
             autoFocus
           />
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', ...platforms] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setPlatform(key)}
-              className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition',
-                platform === key
-                  ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                  : 'border-slate-200 text-slate-600 hover:bg-slate-50',
-              )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <FilterChip
+              active={!picked && platform === 'all'}
+              onClick={() => {
+                setPicked(null)
+                setPlatform('all')
+              }}
             >
-              {key !== 'all' && <PlatformGlyph name={key} className="h-3 w-3" />}
-              {key === 'all' ? 'Tất cả' : PLATFORM_LABELS[key]}
+              Tất cả
+            </FilterChip>
+            {selectedKnown.length > 0 || picked ? (
+              <FilterChip
+                active={!!picked}
+                count={selectedKnown.length}
+                icon={<Check className="h-3.5 w-3.5" />}
+                onClick={() => setPicked(picked ? null : new Set(selectedKnown))}
+              >
+                Đã chọn
+              </FilterChip>
+            ) : null}
+            {platforms.map((key) => (
+              <FilterChip
+                key={key}
+                active={platform === key}
+                icon={<PlatformGlyph name={key} className="h-3 w-3" />}
+                onClick={() => setPlatform(platform === key ? 'all' : key)}
+              >
+                {PLATFORM_LABELS[key]}
+              </FilterChip>
+            ))}
+            <button
+              type="button"
+              className="ml-auto text-[12px] font-medium text-indigo-600 hover:text-indigo-500 disabled:text-slate-300"
+              disabled={!visibleIds.length}
+              onClick={() => setMany(visibleIds, !allVisibleSelected)}
+            >
+              {allVisibleSelected ? 'Bỏ chọn danh sách đang lọc' : 'Chọn tất cả đang lọc'}
             </button>
-          ))}
-          <button
-            type="button"
-            className="ml-auto text-[12px] font-medium text-indigo-600 hover:text-indigo-500 disabled:text-slate-300"
-            disabled={!visibleIds.length}
-            onClick={() => setMany(visibleIds, !allVisibleSelected)}
-          >
-            {allVisibleSelected ? 'Bỏ chọn danh sách đang lọc' : 'Chọn tất cả đang lọc'}
-          </button>
+          </div>
         </div>
 
         {pagesLoading ? (
@@ -522,7 +551,7 @@ function ChannelAssignDialog({
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       {group.label}
                     </span>
-                    <span className="text-[11px] text-slate-400">
+                    <span className="text-[11px] tabular-nums text-slate-500">
                       {groupChecked}/{ids.length}
                     </span>
                     <button
@@ -555,7 +584,7 @@ function ChannelAssignDialog({
                             <span className="block truncate text-[13px] font-medium text-slate-800">
                               {page.pageName || page.pageId}
                             </span>
-                            <span className="block truncate text-[11px] text-slate-400">
+                            <span className="block truncate text-[11px] text-slate-500">
                               {page.pageId}
                               {!page.enabled && ' · đang tắt đồng bộ'}
                             </span>
@@ -574,6 +603,120 @@ function ChannelAssignDialog({
   )
 }
 
+function SearchInput({
+  value,
+  onChange,
+  label,
+  autoFocus,
+  className,
+}: {
+  value: string
+  onChange: (value: string) => void
+  label: string
+  autoFocus?: boolean
+  className?: string
+}) {
+  return (
+    <div className={cn('relative', className)}>
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+      <input
+        className={cn(INPUT_CLASS, 'pl-9 placeholder:text-slate-500', value && 'pr-9')}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={label}
+        aria-label={label}
+        autoFocus={autoFocus}
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label="Xoá từ khoá"
+          onClick={() => onChange('')}
+          className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function FilterSelect({
+  label,
+  value,
+  onChange,
+  className,
+  children,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={cn(
+        INPUT_CLASS,
+        value && 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700',
+        className,
+      )}
+    >
+      {children}
+    </select>
+  )
+}
+
+function FilterChip({
+  active,
+  tone = 'indigo',
+  count,
+  icon,
+  onClick,
+  children,
+}: {
+  active: boolean
+  tone?: 'indigo' | 'amber'
+  count?: number
+  icon?: ReactNode
+  onClick: () => void
+  children: ReactNode
+}) {
+  const amber = tone === 'amber'
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500',
+        amber
+          ? active
+            ? 'border-amber-400 bg-amber-100 text-amber-900'
+            : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+          : active
+            ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+            : 'border-slate-200 text-slate-600 hover:bg-slate-50',
+      )}
+    >
+      {icon}
+      {children}
+      {count != null && (
+        <span className={cn('tabular-nums', !amber && !active && 'text-slate-500')}>{count}</span>
+      )}
+    </button>
+  )
+}
+
+function assignedChannels(account: Account, pageById: Map<string, CskhPage>) {
+  const pageIds = [...new Set([...account.assignedPageIds, ...(account.teamPageIds ?? [])])]
+  const known = pageIds.map((id) => pageById.get(id)).filter((p): p is CskhPage => Boolean(p))
+  return { known, count: pageById.size ? known.length : pageIds.length }
+}
+
 function ChannelSummary({
   account,
   pageById,
@@ -581,52 +724,171 @@ function ChannelSummary({
   account: Account
   pageById: Map<string, CskhPage>
 }) {
-  if (!account.channelRestricted) {
+  if (account.channelScope === 'all') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-500">
-        <Globe className="h-3.5 w-3.5" /> Tất cả kênh
+      <span className="inline-flex items-center gap-1.5 text-[12.5px] text-slate-600">
+        <Globe className="h-3.5 w-3.5 text-slate-500" /> Tất cả kênh
       </span>
     )
   }
-  const known = account.assignedPageIds
-    .map((id) => pageById.get(id))
-    .filter((p): p is CskhPage => Boolean(p))
-  const count = pageById.size ? known.length : account.assignedPageIds.length
+  const { known, count } = assignedChannels(account, pageById)
   if (!count) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2 py-0.5 text-[12px] font-medium text-amber-700">
+      <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-amber-700">
         <AlertTriangle className="h-3.5 w-3.5" /> Chưa phân kênh
       </span>
     )
   }
-  const preview = known.slice(0, 2)
+  const names = known.map((page) => page.pageName || page.pageId)
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      {preview.map((page) => (
-        <span
-          key={page.pageId}
-          className="inline-flex max-w-[150px] items-center gap-1 truncate rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700"
-          title={page.pageName || page.pageId}
-        >
-          <PlatformGlyph name={pageBucket(page.platform)} className="h-3 w-3 shrink-0" />
-          <span className="truncate">{page.pageName || page.pageId}</span>
+    <div className="min-w-0" title={names.join('\n')}>
+      <div className="flex items-center gap-1.5 text-[13px] font-medium tabular-nums text-slate-800">
+        {count} kênh{account.channelScope === 'team' && ' của team'}
+        <span className="flex items-center gap-1 text-slate-500">
+          {groupPagesByPlatform(known).map((group) => (
+            <PlatformGlyph key={group.key} name={group.key} className="h-3 w-3" />
+          ))}
         </span>
-      ))}
-      {count > preview.length && (
-        <span className="text-[11px] font-medium text-slate-500">+{count - preview.length}</span>
-      )}
+      </div>
+      <div className="truncate text-[12px] text-slate-500">{names.join(', ')}</div>
     </div>
+  )
+}
+
+function AccountRow({
+  account,
+  isMe,
+  typeName,
+  pageById,
+  reserveEdit,
+  onAssign,
+  onEdit,
+}: {
+  account: Account
+  isMe: boolean
+  typeName?: string
+  pageById: Map<string, CskhPage>
+  reserveEdit: boolean
+  onAssign?: () => void
+  onEdit?: () => void
+}) {
+  const needsChannels =
+    account.isActive &&
+    account.channelScope !== 'all' &&
+    !assignedChannels(account, pageById).count
+  return (
+    <tr className="border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50/70">
+      <td className="py-2 pl-4 pr-3">
+        <div className="flex items-center gap-2.5">
+          <MemberAvatar member={account} className={cn(!account.isActive && 'grayscale')} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={cn(
+                  'truncate text-[13px] font-semibold',
+                  account.isActive ? 'text-slate-900' : 'text-slate-500',
+                )}
+                title={memberName(account)}
+              >
+                {memberName(account)}
+              </span>
+              {isMe && (
+                <span className="shrink-0 rounded bg-slate-100 px-1.5 text-[11px] font-medium text-slate-600">
+                  Bạn
+                </span>
+              )}
+              {!account.isActive && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-100 px-1.5 text-[11px] font-medium text-slate-600">
+                  <Lock className="h-3 w-3" /> Đã khóa
+                </span>
+              )}
+            </div>
+            <div className="truncate text-[12px] text-slate-500" title={account.email}>
+              {account.email}
+            </div>
+          </div>
+        </div>
+      </td>
+      <td className="py-2 pr-3 text-[13px]">
+        {account.team ? (
+          <span className="line-clamp-2 text-slate-800">{account.team.name}</span>
+        ) : (
+          <span className="text-slate-500">{account.role === 'admin' ? '—' : 'Chưa có team'}</span>
+        )}
+      </td>
+      <td className="py-2 pr-3">
+        <RoleBadge role={account.role} />
+        {typeName && <div className="mt-0.5 truncate text-[12px] text-slate-600">{typeName}</div>}
+      </td>
+      <td className="py-2 pr-3">
+        <ChannelSummary account={account} pageById={pageById} />
+      </td>
+      <td className="py-2 pr-4">
+        <div className="flex items-center justify-end gap-1">
+          {onAssign && (
+            <button
+              type="button"
+              onClick={onAssign}
+              aria-label={`Phân kênh cho ${memberName(account)}`}
+              className={cn(
+                'inline-flex h-8 items-center whitespace-nowrap rounded-lg border px-2.5 text-[12.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500',
+                needsChannels
+                  ? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:text-indigo-700',
+              )}
+            >
+              Phân kênh
+            </button>
+          )}
+          {onEdit ? (
+            <button
+              type="button"
+              onClick={onEdit}
+              aria-label={`Sửa ${account.email}`}
+              title="Sửa tài khoản"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500"
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+          ) : (
+            reserveEdit && <span className="w-8" />
+          )}
+        </div>
+      </td>
+    </tr>
+  )
+}
+
+function AccountRowSkeleton() {
+  return (
+    <tr className="border-b border-slate-100 last:border-0">
+      <td className="py-2 pl-4 pr-3">
+        <div className="flex h-[38px] items-center gap-2.5">
+          <Skeleton className="h-8 w-8 rounded-full" />
+          <div className="flex flex-col gap-1.5">
+            <Skeleton className="h-3 w-32" />
+            <Skeleton className="h-2.5 w-40" />
+          </div>
+        </div>
+      </td>
+      <td className="pr-3">
+        <Skeleton className="h-3 w-28" />
+      </td>
+      <td className="pr-3">
+        <Skeleton className="h-4 w-16" />
+      </td>
+      <td className="pr-3">
+        <Skeleton className="h-3 w-40" />
+      </td>
+      <td className="pr-4">
+        <Skeleton className="ml-auto h-7 w-24" />
+      </td>
+    </tr>
   )
 }
 
 function AccountsManager({ me }: { me: CurrentUserProfile }) {
   const queryClient = useQueryClient()
-  const {
-    data: accounts = [],
-    isLoading,
-    isError,
-    error,
-  } = useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: fetchAccounts })
   const { data: pagesData, isLoading: pagesLoading } = usePagesLite()
   const pages = useMemo(() => pagesData?.pages ?? [], [pagesData])
   const pageById = useMemo(() => new Map(pages.map((p) => [p.pageId, p])), [pages])
@@ -637,44 +899,53 @@ function AccountsManager({ me }: { me: CurrentUserProfile }) {
   )
 
   const [search, setSearch] = useState('')
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all')
-  const [typeFilter, setTypeFilter] = useState('')
+  const [filters, setFilters] = useState(NO_FILTERS)
   const [editing, setEditing] = useState<Account | 'new' | null>(null)
   const [assigning, setAssigning] = useState<Account | null>(null)
   const canManage = hasPermission(me, 'account.manage')
   const canAssign = hasPermission(me, 'account.assign_channels')
+  const allChannels = hasPermission(me, 'channel.all')
 
-  const isUnassigned = (a: Account) =>
-    a.channelRestricted &&
-    a.isActive &&
-    (pageById.size
-      ? !a.assignedPageIds.some((id) => pageById.has(id))
-      : !a.assignedPageIds.length)
+  const { teamId, employeeType, view } = filters
+  const debouncedSearch = useDebounce(search.trim(), 300)
+  const filterKey = [debouncedSearch, teamId, employeeType, view].join('|')
+  const [paging, setPaging] = useState({ filterKey, page: 1 })
+  const page = paging.filterKey === filterKey ? paging.page : 1
 
-  const roleCounts = useMemo(() => {
-    const counts = new Map<UserRole, number>()
-    for (const a of accounts) counts.set(a.role, (counts.get(a.role) ?? 0) + 1)
-    return counts
-  }, [accounts])
-  const unassignedCount = accounts.filter(isUnassigned).length
-
-  const filtered = accounts.filter((a) => {
-    if (roleFilter === 'unassigned' && !isUnassigned(a)) return false
-    if (roleFilter !== 'all' && roleFilter !== 'unassigned' && a.role !== roleFilter) return false
-    if (typeFilter === '-' && a.employeeType) return false
-    if (typeFilter && typeFilter !== '-' && a.employeeType !== typeFilter) return false
-    const query = search.trim().toLowerCase()
-    if (!query) return true
-    return (
-      (a.fullName ?? '').toLowerCase().includes(query) ||
-      a.email.toLowerCase().includes(query) ||
-      (a.phoneNumber ?? '').includes(query)
-    )
+  const params: AccountQuery = {
+    page,
+    search: debouncedSearch || undefined,
+    teamId: teamId || undefined,
+    employeeType: employeeType || undefined,
+    role: view === 'all' || view === 'unassigned' || view === 'locked' ? undefined : view,
+    state: view === 'unassigned' || view === 'locked' ? view : undefined,
+  }
+  const { data, isError, error, isPlaceholderData, isFetching, refetch } = useQuery({
+    queryKey: [...ACCOUNTS_QUERY_KEY, params],
+    queryFn: () => fetchAccounts(params),
+    placeholderData: keepPreviousData,
   })
+  const accounts = data?.data ?? []
+  const counts = data?.counts
+  const pagination = data?.pagination
+  const filtered = !!search.trim() || !!teamId || !!employeeType || view !== 'all'
+
+  const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: 0 })
+  }, [pagination?.page, filterKey])
+
+  const setFilter = (patch: Partial<typeof NO_FILTERS>) =>
+    setFilters((prev) => ({ ...prev, ...patch }))
+  const clearFilters = () => {
+    setSearch('')
+    setFilters(NO_FILTERS)
+  }
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: EMPLOYEE_TYPES_QUERY_KEY })
     void queryClient.invalidateQueries({ queryKey: ['cskh', 'inbox', 'labels', 'closers'] })
+    void queryClient.invalidateQueries({ queryKey: TEAMS_QUERY_KEY })
     return queryClient.invalidateQueries({ queryKey: ACCOUNTS_QUERY_KEY })
   }
 
@@ -684,9 +955,13 @@ function AccountsManager({ me }: { me: CurrentUserProfile }) {
     if (saved.id === me.id) {
       void queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY })
     }
-    if (created && saved.channelRestricted) {
+    if (created && saved.channelScope === 'assigned') {
       toast.success('Đã cấp tài khoản — chọn kênh làm việc cho nhân viên')
       setAssigning(saved)
+      return
+    }
+    if (created && saved.channelScope === 'team') {
+      toast.success('Đã cấp tài khoản — xếp vào team để thấy kênh của team')
       return
     }
     toast.success(created ? 'Đã cấp tài khoản' : 'Đã cập nhật tài khoản')
@@ -698,23 +973,15 @@ function AccountsManager({ me }: { me: CurrentUserProfile }) {
     toast.success(`Đã xoá tài khoản ${deleted.email}`)
   }
 
-  const filterChips: { key: RoleFilter; label: string; count: number }[] = [
-    { key: 'all', label: 'Tất cả', count: accounts.length },
-    ...ROLE_ORDER.filter((r) => roleCounts.get(r)).map((r) => ({
-      key: r as RoleFilter,
-      label: ROLE_LABELS[r],
-      count: roleCounts.get(r) ?? 0,
-    })),
-  ]
-
   return (
-    <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-        <div className="min-w-0">
+    <div className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4">
+        <div className="min-w-0 flex-1 basis-80">
           <h3 className="text-[15px] font-bold text-slate-900">Tài khoản & phân kênh</h3>
           <p className="mt-0.5 max-w-[620px] text-[12px] leading-relaxed text-slate-500">
-            Cấp, khoá tài khoản và phân kênh làm việc. Tài khoản không có quyền “Làm việc trên mọi
-            kênh” chỉ thấy và xử lý hội thoại trên các kênh được giao.
+            {allChannels
+              ? 'Cấp, khoá tài khoản và phân kênh làm việc. Trưởng nhóm thấy mọi kênh của team mình; nhân viên chỉ thấy và xử lý hội thoại trên các kênh được giao.'
+              : 'Tài khoản và kênh làm việc trong team của bạn. Nhân viên chỉ thấy và xử lý hội thoại trên các kênh được giao.'}
           </p>
         </div>
         {canManage && (
@@ -724,181 +991,174 @@ function AccountsManager({ me }: { me: CurrentUserProfile }) {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            className={cn(INPUT_CLASS, 'pl-9')}
+      <div className="flex flex-col gap-2.5 border-b border-slate-200 px-4 pb-3 pt-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm tên, email, số điện thoại"
+            onChange={setSearch}
+            label="Tìm tên, email, số điện thoại"
+            className="w-full sm:w-64"
           />
+          {allChannels && (
+            <FilterSelect
+              label="Lọc theo team"
+              value={teamId}
+              onChange={(value) => setFilter({ teamId: value })}
+              className="w-full sm:w-56"
+            >
+              <option value="">Mọi team</option>
+              {data?.teams.map((team) => (
+                <option key={team.id} value={team.id}>
+                  {team.name}
+                </option>
+              ))}
+              <option value={NOT_SET}>Chưa có team</option>
+            </FilterSelect>
+          )}
+          {employeeTypes.length > 0 && (
+            <FilterSelect
+              label="Lọc theo loại nhân viên"
+              value={employeeType}
+              onChange={(value) => setFilter({ employeeType: value })}
+              className="w-full sm:w-44"
+            >
+              <option value="">Mọi loại nhân viên</option>
+              {employeeTypes.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.name}
+                </option>
+              ))}
+              <option value={NOT_SET}>Chưa phân loại</option>
+            </FilterSelect>
+          )}
+          {filtered && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[12.5px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              <X className="h-3.5 w-3.5" /> Xoá bộ lọc
+            </button>
+          )}
         </div>
-        {employeeTypes.length > 0 && (
-          <select
-            className={cn(INPUT_CLASS, 'w-full sm:w-44')}
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            aria-label="Lọc theo loại nhân viên"
-          >
-            <option value="">Mọi loại nhân viên</option>
-            <option value="-">Chưa phân loại</option>
-            {employeeTypes.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        )}
         <div className="flex flex-wrap items-center gap-1.5">
-          {filterChips.map((chip) => (
-            <button
-              key={chip.key}
-              type="button"
-              onClick={() => setRoleFilter(chip.key)}
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition',
-                roleFilter === chip.key
-                  ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                  : 'border-slate-200 text-slate-600 hover:bg-slate-50',
-              )}
+          <FilterChip
+            active={view === 'all'}
+            count={counts?.all}
+            onClick={() => setFilter({ view: 'all' })}
+          >
+            Tất cả
+          </FilterChip>
+          {ROLE_ORDER.filter(
+            (role) => allChannels || view === role || !!counts?.roles[role],
+          ).map((role) => (
+            <FilterChip
+              key={role}
+              active={view === role}
+              count={counts?.roles[role]}
+              onClick={() => setFilter({ view: role })}
             >
-              {chip.label}
-              <span className="text-slate-400">{chip.count}</span>
-            </button>
+              {ROLE_LABELS[role]}
+            </FilterChip>
           ))}
-          {unassignedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setRoleFilter('unassigned')}
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition',
-                roleFilter === 'unassigned'
-                  ? 'border-amber-300 bg-amber-100 text-amber-800'
-                  : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100',
-              )}
+          {(!!counts?.unassigned || view === 'unassigned') && (
+            <FilterChip
+              active={view === 'unassigned'}
+              tone="amber"
+              count={counts?.unassigned}
+              icon={<AlertTriangle className="h-3.5 w-3.5" />}
+              onClick={() => setFilter({ view: 'unassigned' })}
             >
-              <AlertTriangle className="h-3.5 w-3.5" /> Chưa phân kênh
-              <span className="text-amber-600">{unassignedCount}</span>
-            </button>
+              Chưa phân kênh
+            </FilterChip>
+          )}
+          {(!!counts?.locked || view === 'locked') && (
+            <FilterChip
+              active={view === 'locked'}
+              count={counts?.locked}
+              icon={<Lock className="h-3.5 w-3.5" />}
+              onClick={() => setFilter({ view: 'locked' })}
+            >
+              Đã khóa
+            </FilterChip>
           )}
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[800px] text-left">
-          <thead>
-            <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              <th className="py-2 pr-3 font-semibold">Tài khoản</th>
-              <th className="py-2 pr-3 font-semibold">Vai trò</th>
-              <th className="py-2 pr-3 font-semibold">Loại nhân viên</th>
-              <th className="py-2 pr-3 font-semibold">Kênh làm việc</th>
-              <th className="py-2 pr-3 font-semibold">Trạng thái</th>
-              <th className="py-2 font-semibold" />
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading ? (
-              <tr>
-                <td colSpan={6} className="py-10 text-center text-[13px] text-slate-500">
-                  <Loader2 className="mr-2 inline h-4 w-4 animate-spin" />
-                  Đang tải tài khoản…
-                </td>
-              </tr>
-            ) : isError ? (
-              <tr>
-                <td colSpan={6} className="py-10 text-center text-[13px] text-red-600">
-                  {getApiErrorMessage(error)}
-                </td>
-              </tr>
-            ) : !filtered.length ? (
-              <tr>
-                <td colSpan={6} className="py-10 text-center text-[13px] text-slate-500">
-                  Không có tài khoản khớp bộ lọc
-                </td>
-              </tr>
-            ) : (
-              filtered.map((account) => (
-                <tr
-                  key={account.id}
-                  className={cn(
-                    'border-b border-slate-50 last:border-0',
-                    !account.isActive && 'opacity-60',
-                  )}
-                >
-                  <td className="py-2.5 pr-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700">
-                        {initials(account.fullName, account.email)}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 truncate text-[13px] font-semibold text-slate-800">
-                          {account.fullName || '—'}
-                          {account.id === me.id && (
-                            <span className="rounded bg-slate-100 px-1.5 text-[10px] font-medium text-slate-500">
-                              Bạn
-                            </span>
-                          )}
-                        </div>
-                        <div className="truncate text-[12px] text-slate-500">{account.email}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="py-2.5 pr-3">
-                    <RoleBadge role={account.role} />
-                  </td>
-                  <td className="py-2.5 pr-3 text-[12px]">
-                    {account.employeeType ? (
-                      <span className="font-medium text-slate-700">
-                        {typeName.get(account.employeeType) ?? account.employeeType}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
-                  <td className="max-w-[280px] py-2.5 pr-3">
-                    <ChannelSummary account={account} pageById={pageById} />
-                  </td>
-                  <td className="py-2.5 pr-3">
-                    {account.isActive ? (
-                      <span className="inline-flex items-center gap-1.5 text-[12px] text-emerald-700">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Hoạt động
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-500">
-                        <Lock className="h-3.5 w-3.5" /> Đã khóa
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-2.5">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {canAssign && account.channelRestricted && (
-                        <button
-                          type="button"
-                          onClick={() => setAssigning(account)}
-                          className="inline-flex h-7 items-center rounded-lg border border-indigo-200 px-2.5 text-[12px] font-medium text-indigo-700 transition hover:bg-indigo-50"
-                        >
-                          Phân kênh
-                        </button>
-                      )}
-                      {canEditAccount(me, account) && (
-                        <button
-                          type="button"
-                          onClick={() => setEditing(account)}
-                          aria-label={`Sửa ${account.email}`}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))
+      <div ref={listRef} className="min-h-0 flex-1 overflow-auto" aria-busy={isFetching}>
+        {isError && !data ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+            <p className="text-[13px] text-red-700">{getApiErrorMessage(error)}</p>
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => void refetch()}>
+              Thử lại
+            </button>
+          </div>
+        ) : data && !accounts.length ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+            <p className="text-[13px] text-slate-600">Không có tài khoản khớp bộ lọc</p>
+            {filtered && (
+              <button type="button" className={SECONDARY_BUTTON} onClick={clearFilters}>
+                Xoá bộ lọc
+              </button>
             )}
-          </tbody>
-        </table>
+          </div>
+        ) : (
+          <table className="w-full min-w-[760px] table-fixed text-left">
+            <colgroup>
+              <col className="w-[27%]" />
+              <col className="w-[20%]" />
+              <col className="w-[112px]" />
+              <col />
+              <col className="w-[136px]" />
+            </colgroup>
+            <thead className="sticky top-0 z-10 bg-white shadow-[inset_0_-1px_0_var(--color-slate-200)]">
+              <tr className="text-[12px] text-slate-600">
+                <th className="py-2 pl-4 pr-3 font-medium">Tài khoản</th>
+                <th className="py-2 pr-3 font-medium">Team</th>
+                <th className="py-2 pr-3 font-medium">Vai trò</th>
+                <th className="py-2 pr-3 font-medium">Kênh làm việc</th>
+                <th className="py-2 pr-4">
+                  <span className="sr-only">Thao tác</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className={cn('transition-opacity', isPlaceholderData && 'opacity-50')}>
+              {data
+                ? accounts.map((account) => (
+                    <AccountRow
+                      key={account.id}
+                      account={account}
+                      isMe={account.id === me.id}
+                      typeName={
+                        account.employeeType
+                          ? (typeName.get(account.employeeType) ?? account.employeeType)
+                          : undefined
+                      }
+                      pageById={pageById}
+                      reserveEdit={canManage}
+                      onAssign={
+                        canAssign && account.channelScope !== 'all'
+                          ? () => setAssigning(account)
+                          : undefined
+                      }
+                      onEdit={canEditAccount(me, account) ? () => setEditing(account) : undefined}
+                    />
+                  ))
+                : Array.from({ length: 8 }, (_, i) => <AccountRowSkeleton key={i} />)}
+            </tbody>
+          </table>
+        )}
       </div>
+
+      {pagination && (
+        <div className="border-t border-slate-200 px-4 py-2">
+          <Pagination
+            {...pagination}
+            unit="tài khoản"
+            onChange={(next) => setPaging({ filterKey, page: next })}
+          />
+        </div>
+      )}
 
       {editing && (
         <AccountFormDialog

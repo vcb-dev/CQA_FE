@@ -34,7 +34,7 @@ export interface KpiData {
 
 const SPLIT_COLORS = ["#4f46e5", "#eb6834", "#1baf7a", "#94a3b8"];
 
-function Delta({
+export function Delta({
   cur,
   prev,
   kind,
@@ -77,7 +77,7 @@ function Delta({
   );
 }
 
-function Tile({
+export function Tile({
   label,
   icon,
   children,
@@ -106,7 +106,7 @@ function Tile({
   );
 }
 
-function Value({ children, unit, title }: { children: ReactNode; unit?: string; title?: string }) {
+export function Value({ children, unit, title }: { children: ReactNode; unit?: string; title?: string }) {
   return (
     <div
       title={title}
@@ -122,7 +122,7 @@ function Value({ children, unit, title }: { children: ReactNode; unit?: string; 
   );
 }
 
-function FootRow({ icon, label, children }: { icon?: ReactNode; label: string; children: ReactNode }) {
+export function FootRow({ icon, label, children }: { icon?: ReactNode; label: string; children: ReactNode }) {
   return (
     <div className="flex items-center gap-1.5 text-[12px] text-slate-600">
       {icon}

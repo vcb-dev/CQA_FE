@@ -32,7 +32,11 @@ export type PermissionKey =
   | 'channel.view'
   | 'channel.manage'
   | 'channel.all'
+  | 'channel.team'
+  | 'revenue.view'
+  | 'revenue.all'
   | 'employee.view'
+  | 'team.manage'
   | 'account.view'
   | 'account.manage'
   | 'account.delete'
@@ -60,8 +64,33 @@ export type Account = {
   isActive: boolean
   status: 'invited' | 'active' | 'inactive'
   createdAt: string
-  channelRestricted: boolean
+  channelScope: 'all' | 'team' | 'assigned'
   assignedPageIds: string[]
+  teamPageIds?: string[]
+  team?: { id: string; name: string } | null
+}
+
+export type AccountState = 'unassigned' | 'locked'
+
+export type AccountQuery = {
+  page: number
+  search?: string
+  teamId?: string
+  employeeType?: string
+  role?: UserRole
+  state?: AccountState
+}
+
+export type AccountList = {
+  data: Account[]
+  pagination: { page: number; pageSize: number; total: number; totalPages: number }
+  counts: {
+    all: number
+    roles: Record<UserRole, number>
+    unassigned: number
+    locked: number
+  }
+  teams: { id: string; name: string }[]
 }
 
 export type AccountInput = {
@@ -157,9 +186,9 @@ export function usePermission(key: PermissionKey): boolean {
   return hasPermission(data, key)
 }
 
-export async function fetchAccounts(): Promise<Account[]> {
-  const { data } = await apiClient.get<{ data: Account[] }>('/users')
-  return data.data
+export async function fetchAccounts(params: AccountQuery): Promise<AccountList> {
+  const { data } = await apiClient.get<AccountList>('/users', { params })
+  return data
 }
 
 export async function createAccount(input: AccountInput): Promise<Account> {

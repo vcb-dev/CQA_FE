@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/axios'
 import type { UserRole } from '@/features/user-access/api'
+import type { TeamRef, TeamViewScope } from '@/features/teams/api'
 
 export type CriteriaKey = 'greeting' | 'needs' | 'consult' | 'objection' | 'closing'
 
@@ -11,6 +12,7 @@ export type EmployeePerformance = {
   avatarUrl: string | null
   role: UserRole
   isActive: boolean
+  team: TeamRef | null
   assignedPageCount: number
   conversations: number
   repliedConversations: number
@@ -39,6 +41,7 @@ export type EmployeePerformanceTotals = {
 
 export type EmployeePerformanceResponse = {
   period: { from: string; to: string }
+  scope: TeamViewScope
   employees: EmployeePerformance[]
   totals: EmployeePerformanceTotals
 }

@@ -43,7 +43,11 @@ const pageTitles = {
   },
   "/employees": {
     title: "Nhân viên",
-    sub: "Quản lý và đánh giá hiệu suất nhân viên",
+    sub: "Hiệu suất từng nhân viên và cách chia team",
+  },
+  "/revenue": {
+    title: "Doanh thu",
+    sub: "Doanh thu theo kênh, team và nhân viên",
   },
 };
 

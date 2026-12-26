@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   CaretDown,
@@ -19,6 +20,8 @@ import {
   Warning,
 } from '@phosphor-icons/react';
 import AnalyticsShell from '@/components/analytics/AnalyticsShell';
+import { PageTabs } from '@/components/PageTabs';
+import { TeamsPanel } from '@/features/teams/TeamsPanel';
 import KpiGrid from '@/components/analytics/KpiGrid';
 import { getApiErrorMessage } from '@/lib/axios';
 import { ROLE_LABELS } from '@/features/user-access/api';
@@ -238,11 +241,12 @@ function ExpandedEmployeeDetail({ employee }) {
   );
 }
 
-export default function EmployeesPage() {
+function PerformancePanel() {
   const [preset, setPreset] = useState('month');
   const [range, setRange] = useState(() => presetRange('month'));
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [teamFilter, setTeamFilter] = useState('all');
   const [sortKey, setSortKey] = useState('revenue');
   const [currentPage, setCurrentPage] = useState(1);
   const [expandedEmployeeId, setExpandedEmployeeId] = useState(null);
@@ -258,6 +262,12 @@ export default function EmployeesPage() {
 
   const employees = useMemo(() => data?.employees ?? [], [data]);
   const totals = data?.totals;
+  const scope = data?.scope;
+
+  const teamOptions = useMemo(() => {
+    const byId = new Map(employees.filter((e) => e.team).map((e) => [e.team.id, e.team]));
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  }, [employees]);
 
   const ranked = useMemo(
     () => [...employees]
@@ -270,13 +280,14 @@ export default function EmployeesPage() {
     const matchesSearch = !normalizedSearch || [employee.fullName, employee.email, employee.phoneNumber]
       .some((field) => field?.toLowerCase().includes(normalizedSearch));
     const matchesStatus = statusFilter === 'all' || employee.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  }), [ranked, normalizedSearch, statusFilter]);
+    const matchesTeam = teamFilter === 'all' || (employee.team?.id ?? 'none') === teamFilter;
+    return matchesSearch && matchesStatus && matchesTeam;
+  }), [ranked, normalizedSearch, statusFilter, teamFilter]);
 
   useEffect(() => {
     setCurrentPage(1);
     setExpandedEmployeeId(null);
-  }, [normalizedSearch, statusFilter, sortKey, range.from, range.to]);
+  }, [normalizedSearch, statusFilter, teamFilter, sortKey, range.from, range.to]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentItems = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -344,12 +355,12 @@ export default function EmployeesPage() {
   const resetFilters = () => {
     setSearch('');
     setStatusFilter('all');
+    setTeamFilter('all');
     setSortKey('revenue');
     choosePreset('month');
   };
 
   return (
-    <AnalyticsShell demo={false}>
     <div className="page-scroll">
       <KpiGrid items={kpiItems} columns={6} />
 
@@ -358,7 +369,15 @@ export default function EmployeesPage() {
         <span>
           Hội thoại được tính cho nhân viên khi họ trả lời từ CRM, được gắn nhãn <b>“Nhân viên chốt”</b> hoặc tạo đơn trong hội thoại.
           Hội thoại chốt là hội thoại có đơn hoặc nhãn <b>“Đã chốt”</b>. Điểm là trung bình điểm AI của các hội thoại đó.
+          Doanh thu không tính đơn huỷ.
           Lượt trả lời và đơn hàng chỉ được ghi nhận từ khi tính năng này chạy, nên dữ liệu trước đó chỉ có ở hội thoại đã gắn nhãn.
+          {scope && !scope.all && (
+            <b style={{ display: 'block', color: '#334155' }}>
+              {scope.team
+                ? `Bạn đang xem thành viên của team ${scope.team.name}.`
+                : 'Bạn chưa thuộc team nào nên chỉ thấy số liệu của mình. Nhờ quản lý xếp bạn vào team.'}
+            </b>
+          )}
         </span>
       </div>
 
@@ -422,7 +441,7 @@ export default function EmployeesPage() {
                 placeholder="Tìm tên, email, số điện thoại..."
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                style={{ background: 'transparent', fontSize: '13px', color: '#374151', width: '200px' }}
+                style={{ background: 'transparent', fontSize: '13px', color: '#374151', width: '150px' }}
               />
             </div>
             <select value={sortKey} onChange={(event) => setSortKey(event.target.value)} style={{ ...controlStyle, width: '170px' }} aria-label="Xếp hạng theo">
@@ -430,12 +449,21 @@ export default function EmployeesPage() {
                 <option key={option.key} value={option.key}>Xếp hạng: {option.label}</option>
               ))}
             </select>
-            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={{ ...controlStyle, width: '150px' }} aria-label="Trạng thái">
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={{ ...controlStyle, width: '140px' }} aria-label="Trạng thái">
               <option value="all">Tất cả trạng thái</option>
               {STATUS_OPTIONS.map((status) => (
                 <option key={status} value={status}>{status}</option>
               ))}
             </select>
+            {scope?.all && teamOptions.length > 0 && (
+              <select value={teamFilter} onChange={(event) => setTeamFilter(event.target.value)} style={{ ...controlStyle, width: '130px' }} aria-label="Team">
+                <option value="all">Tất cả team</option>
+                {teamOptions.map((team) => (
+                  <option key={team.id} value={team.id}>{team.name}</option>
+                ))}
+                <option value="none">Chưa có team</option>
+              </select>
+            )}
             <button type="button" onClick={resetFilters} style={{ ...controlStyle, display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
               <Funnel size={15} weight="duotone" />
               Xóa lọc
@@ -505,7 +533,7 @@ export default function EmployeesPage() {
                               <CaretDown size={13} weight="bold" style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform .16s ease', color: '#6b7280' }} />
                             </div>
                             <div style={{ fontSize: '11.5px', color: '#6b7280' }}>
-                              {ROLE_LABELS[employee.role] ?? employee.role} • {employee.email} • {employee.assignedPageCount ? `${employee.assignedPageCount} kênh` : 'chưa phân kênh'}
+                              {ROLE_LABELS[employee.role] ?? employee.role} • {employee.team?.name ?? 'chưa có team'} • {employee.email} • {employee.assignedPageCount ? `${employee.assignedPageCount} kênh` : 'chưa phân kênh'}
                             </div>
                           </div>
                         </button>
@@ -598,6 +626,35 @@ export default function EmployeesPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+const TABS = [
+  { key: 'performance', label: 'Hiệu suất' },
+  { key: 'teams', label: 'Team' },
+];
+
+export default function EmployeesPage() {
+  const [params, setParams] = useSearchParams();
+  const active = params.get('tab') === 'teams' ? 'teams' : 'performance';
+
+  return (
+    <AnalyticsShell demo={false}>
+      <PageTabs
+        label="Nhân viên"
+        tabs={TABS}
+        active={active}
+        onChange={(key) => setParams(key === 'teams' ? { tab: 'teams' } : {}, { replace: true })}
+      />
+      <div className="min-h-0 flex-1">
+        {active === 'teams' ? (
+          <div className="page-scroll">
+            <TeamsPanel />
+          </div>
+        ) : (
+          <PerformancePanel />
+        )}
+      </div>
     </AnalyticsShell>
   );
 }

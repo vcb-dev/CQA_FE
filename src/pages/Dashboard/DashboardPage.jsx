@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { UsersThree } from "@phosphor-icons/react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchDashboardStats, fetchDashboardTrend } from "@/features/dashboard/dashboardApi";
 import { buildDashboardPeriod, vnToday } from "@/features/dashboard/dashboardPeriod";
@@ -72,6 +73,10 @@ export default function DashboardPage() {
   const [platform, setPlatform] = useState("all");
   const [metric, setMetricState] = useState(() => readStored(METRIC_STORAGE_KEY, METRIC_KEYS, "revenue"));
   const canViewStaff = usePermission("employee.view");
+  const canViewAllChannels = usePermission("channel.all");
+  const otherMetricsScope = canViewAllChannels
+    ? "Các chỉ số khác tính toàn hệ thống."
+    : "Các chỉ số khác tính trên những kênh bạn được xem.";
   const today = vnToday();
   const period = useMemo(() => buildDashboardPeriod(periodKey, today), [periodKey, today]);
 
@@ -247,6 +252,15 @@ export default function DashboardPage() {
         onRefresh={onRefresh}
       />
 
+      {trend?.revenueScope && !trend.revenueScope.all ? (
+        <p className="flex items-center gap-1.5 text-[12.5px] text-slate-600">
+          <UsersThree size={15} className="shrink-0 text-slate-500" />
+          {trend.revenueScope.team
+            ? `Doanh thu và đơn chốt chỉ tính team ${trend.revenueScope.team.name}. ${otherMetricsScope}`
+            : `Bạn chưa thuộc team nào nên doanh thu và đơn chốt đang trống. ${otherMetricsScope}`}
+        </p>
+      ) : null}
+
       <KpiRow
         data={noChannels ? null : (view?.kpi ?? null)}
         loading={!noChannels && trendLoading}
@@ -261,6 +275,7 @@ export default function DashboardPage() {
           metric={metric}
           onMetric={setMetric}
           state={trendState}
+          restricted={!canViewAllChannels}
           onRetry={() => trendQuery.refetch()}
           dimmed={trendQuery.isPlaceholderData}
           summary={summary}

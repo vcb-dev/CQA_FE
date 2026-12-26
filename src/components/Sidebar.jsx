@@ -3,7 +3,7 @@ import { useCurrentUserProfile } from '@/features/user-access/api';
 import { canAccessPath } from '@/router/navigation';
 import {
   Gauge, ChatCircleText, Brain, ShieldCheck, Users,
-  UserCircle, Globe, Package, GearSix,
+  UserCircle, Coins, Package, GearSix,
 } from '@phosphor-icons/react';
 
 // Viên Chi Bảo flower logo — 8 petals at 45° intervals
@@ -40,7 +40,7 @@ const navItems = [
   { to: '/quality', icon: ShieldCheck, label: 'Chất lượng CSKH' },
   { to: '/employees', icon: Users, label: 'Nhân viên' },
   { to: '/customers', icon: UserCircle, label: 'Khách hàng' },
-  { to: '/pages', icon: Globe, label: 'Page / Kênh' },
+  { to: '/revenue', icon: Coins, label: 'Doanh thu' },
   { to: '/products', icon: Package, label: 'Sản phẩm' },
   { to: '/settings', icon: GearSix, label: 'Cài đặt' },
 ];

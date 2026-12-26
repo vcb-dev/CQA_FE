@@ -1,4 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
+import { Navigate } from "react-router-dom";
 import PageLoader from "@/components/PageLoader";
 
 const DashboardPage = lazy(() => import("@/pages/Dashboard/DashboardPage"));
@@ -7,7 +8,7 @@ const AIInsightPage = lazy(() => import("@/pages/AIInsight/AIInsightPage"));
 const QualityPage = lazy(() => import("@/pages/Quality/QualityPage"));
 const EmployeesPage = lazy(() => import("@/pages/Employees/EmployeesPage"));
 const CustomersPage = lazy(() => import("@/pages/Customers/CustomersPage"));
-const PagesPage = lazy(() => import("@/pages/Pages/PagesPage"));
+const RevenuePage = lazy(() => import("@/pages/Revenue/RevenuePage"));
 const ProductsPage = lazy(() => import("@/pages/Products/ProductsPage"));
 const SettingsPage = lazy(() => import("@/pages/Settings/SettingsPage"));
 
@@ -22,7 +23,8 @@ export const routes = [
   { path: "/quality", element: lazyPage(<QualityPage />) },
   { path: "/employees", element: lazyPage(<EmployeesPage />) },
   { path: "/customers", element: lazyPage(<CustomersPage />) },
-  { path: "/pages", element: lazyPage(<PagesPage />) },
+  { path: "/revenue", element: lazyPage(<RevenuePage />) },
+  { path: "/pages", element: <Navigate to="/revenue" replace /> },
   { path: "/products", element: lazyPage(<ProductsPage />) },
   { path: "/settings", element: lazyPage(<SettingsPage />) },
 ];
