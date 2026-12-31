@@ -220,7 +220,7 @@ export function PagePerformanceCard({
           ? `Xếp theo doanh thu · ${fmt(model.active)} page hoạt động`
           : "Chưa có doanh thu · xếp theo hội thoại";
   const head = (
-    <CardHead id="pagesTitle" title="Hiệu quả theo page" subtitle={subtitle} right={<CardLink to="/pages">Page / Kênh</CardLink>} />
+    <CardHead id="pagesTitle" title="Hiệu quả theo page" subtitle={subtitle} right={<CardLink to="/revenue">Doanh thu</CardLink>} />
   );
 
   if (state === "loading") {

@@ -11,7 +11,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionKey[] | null> = {
   '/quality': ['quality.view'],
   '/employees': ['employee.view'],
   '/customers': ['customer.view'],
-  '/pages': ['channel.view'],
+  '/revenue': ['revenue.view', 'channel.view'],
   '/products': ['product.view'],
   '/settings': null,
 }

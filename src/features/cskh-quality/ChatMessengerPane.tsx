@@ -894,7 +894,9 @@ export function ChatMessengerPane({ pageId }: ChatMessengerPaneProps) {
 
   const listEmptyHint = useMemo(() => {
     if (noAssignedChannels) {
-      return "Bạn chưa được phân kênh nào. Liên hệ trưởng nhóm để được giao kênh làm việc.";
+      return hasPermission(currentUser, "channel.team")
+        ? "Team của bạn chưa có kênh nào. Phân kênh cho người trong team hoặc liên hệ quản lý."
+        : "Bạn chưa được phân kênh nào. Liên hệ trưởng nhóm để được giao kênh làm việc.";
     }
     if (listError)
       return (
@@ -953,6 +955,7 @@ export function ChatMessengerPane({ pageId }: ChatMessengerPaneProps) {
     return undefined;
   }, [
     noAssignedChannels,
+    currentUser,
     listError,
     listErr,
     labelFilter,
